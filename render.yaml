@@ -1,0 +1,14 @@
+services:
+  - type: worker
+    name: english-bot
+    runtime: docker
+    plan: free
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: MY_ID
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: MODEL_SIZE
+        value: tiny.en
