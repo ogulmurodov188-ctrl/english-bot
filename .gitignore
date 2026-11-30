@@ -1,3 +1,5 @@
 results.json
 word_cache.json
 tmp/
+__pycache__/
+fix_bot.py

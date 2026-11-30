@@ -28,8 +28,8 @@ from faster_whisper import WhisperModel
 # =====================================================
 # 1) FAQAT SHU UCH QATORNI O'ZINGIZNIKI BILAN ALMASHTIRING
 # =====================================================
-TOKEN = os.getenv("BOT_TOKEN") or "9156677586:AAErlFQjtylHM5oUwR-WRkxcRhe-LtTfMJ0"
-MY_ID = int(os.getenv("MY_ID") or 6368766004)
+TOKEN = os.getenv("BOT_TOKEN") or "BU_YERGA_BOT_TOKEN"
+MY_ID = int(os.getenv("MY_ID") or 0)
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or ""
 # =====================================================
 
@@ -37,7 +37,7 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or ""
 #   "tiny.en"  - eng tez, aniqligi pastroq
 #   "base.en"  - tez va yaxshi (tavsiya)
 #   "small.en" - eng aniq, lekin sekinroq
-MODEL_SIZE = "base.en"
+MODEL_SIZE = os.getenv("MODEL_SIZE") or "base.en"
 CPU_THREADS = os.cpu_count() or 4
 
 # Gemini model nomlari tez-tez o'zgaradi. Birinchisi ishlamasa keyingisi sinab ko'riladi.
@@ -895,11 +895,25 @@ async def on_voice(m: Message):
             await help_msg.edit_text(format_word_help(hard, infos, ai_error))
         except Exception:
             logging.exception("So'zlar tahlilida xato")
+from aiohttp import web
 
+
+async def start_web():
+    """Render uchun: port ochib turadi (aks holda Render xizmatni to'xtatadi)."""
+    port = os.getenv("PORT")
+    if not port:
+        return
+    app = web.Application()
+    app.router.add_get("/", lambda request: web.Response(text="Bot ishlayapti"))
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "0.0.0.0", int(port)).start()
+    print(f"Veb-port ochildi: {port}")
 
 async def main():
     global SESSION
-    SESSION = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=45))
+    SESSION = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=45))  
+    await start_web()
     bot = Bot(TOKEN)
     dp = Dispatcher()
     dp.include_router(router)

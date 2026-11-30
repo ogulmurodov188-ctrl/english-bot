@@ -1,0 +1,6 @@
+aiogram>=3.4
+faster-whisper
+soundfile
+numpy
+aiohttp
+pronouncing
