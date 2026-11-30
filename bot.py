@@ -197,8 +197,8 @@ for _f in sorted(BASE.glob("texts*.json")):
 print(f"Matnlar soni: {sum(len(v) for v in TEXTS.values())}")
 
 router = Router()
-router.message.filter(F.from_user.id == MY_ID)        # faqat siz
-router.callback_query.filter(F.from_user.id == MY_ID)
+# router.message.filter(F.from_user.id == MY_ID)      # o'chirildi: hamma uchun ochiq
+# router.callback_query.filter(F.from_user.id == MY_ID)
 
 CURRENT: dict[int, dict] = {}                # joriy matn: {"text", "title", "level"}
 PREFETCH: dict[str, asyncio.Task] = {}       # oldindan tayyorlab qo'yilgan AI matnlar
