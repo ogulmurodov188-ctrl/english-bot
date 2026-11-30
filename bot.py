@@ -265,11 +265,12 @@ def save_results():
     RESULTS_FILE.write_text(json.dumps(RESULTS, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def streak_days() -> int:
-    days = {datetime.fromtimestamp(r["ts"]).date() for r in RESULTS}
+def streak_days(uid: int = None) -> int:
+    recs = [r for r in RESULTS if uid is None or r.get("uid") == uid]
+    days = {datetime.fromtimestamp(r["ts"]).date() for r in recs}
     d = date.today()
     if d not in days:
-        d -= timedelta(days=1)  # bugun hali mashq qilmagan bo'lsa, kechagidan sanaymiz
+        d -= timedelta(days=1)
     n = 0
     while d in days:
         n += 1
@@ -281,34 +282,35 @@ def short(title: str, n: int = 24) -> str:
     return title if len(title) <= n else title[: n - 1] + "…"
 
 
-def rating_text() -> str:
-    if not RESULTS:
+def rating_text(uid: int = None) -> str:
+    user_results = [r for r in RESULTS if uid is None or r.get("uid") == uid]
+    if not user_results:
         return "🏆 Reyting\n\nHali natijalar yo'q. Avval bitta matnni o'qib ko'ring: /start"
     medals = ["🥇", "🥈", "🥉"]
-    top = sorted(RESULTS, key=lambda r: (r["acc"], r["ts"]), reverse=True)[:10]
+    top = sorted(user_results, key=lambda r: (r["acc"], r["ts"]), reverse=True)[:10]
     lines = ["🏆 Eng yaxshi natijalar", ""]
     for i, r in enumerate(top):
         mark = medals[i] if i < 3 else f"{i + 1}."
         d = datetime.fromtimestamp(r["ts"]).strftime("%d.%m")
         lines.append(f"{mark} {r['acc']}% · {r['level'].capitalize()} · {short(r['title'])} · {d}")
 
-    accs = [r["acc"] for r in RESULTS]
+    accs = [r["acc"] for r in user_results]
     lines += [
         "",
         "📊 Statistika",
-        f"• Jami urinishlar: {len(RESULTS)}",
+        f"• Jami urinishlar: {len(user_results)}",
         f"• O'rtacha natija: {round(sum(accs) / len(accs))}%",
         f"• Eng yaxshi natija: {max(accs)}%",
-        f"• Ketma-ket kunlar: {streak_days()} 🔥",
+        f"• Ketma-ket kunlar: {streak_days(uid)} 🔥",
     ]
     by_level: dict[str, list] = {}
-    for r in RESULTS:
+    for r in user_results:
         by_level.setdefault(r["level"], []).append(r["acc"])
     for level, vals in by_level.items():
         lines.append(f"• {level.capitalize()}: o'rtacha {round(sum(vals) / len(vals))}% ({len(vals)} ta)")
 
     lines += ["", "🕒 Oxirgi natijalar"]
-    for r in reversed(RESULTS[-5:]):
+    for r in reversed(user_results[-5:]):
         d = datetime.fromtimestamp(r["ts"]).strftime("%d.%m %H:%M")
         lines.append(f"• {r['acc']}% · {short(r['title'])} · {d}")
     return "\n".join(lines)
@@ -410,7 +412,7 @@ async def cmd_help(m: Message):
 
 @router.message(Command("rating"))
 async def cmd_rating(m: Message):
-    await m.answer(rating_text(), reply_markup=levels_keyboard())
+    await m.answer(rating_text(m.from_user.id), reply_markup=levels_keyboard())
 
 
 @router.callback_query(F.data == "help")
@@ -422,7 +424,7 @@ async def cb_help(cb: CallbackQuery):
 @router.callback_query(F.data == "rating")
 async def cb_rating(cb: CallbackQuery):
     await cb.answer()
-    await cb.message.answer(rating_text(), reply_markup=levels_keyboard())
+    await cb.message.answer(rating_text(cb.from_user.id), reply_markup=levels_keyboard())
 
 
 @router.callback_query(F.data == "levels")
@@ -871,10 +873,10 @@ async def on_voice(m: Message):
         heard = await asyncio.to_thread(transcribe, buf)
         msg, acc, hard = analyze(cur["text"], heard, time.perf_counter() - t0)
 
-        prev_best = max((r["acc"] for r in RESULTS), default=None)
+        prev_best = max((r["acc"] for r in RESULTS if r.get("uid") == m.from_user.id), default=None)
         if prev_best is not None and acc > prev_best:
             msg = "🏅 Yangi rekord!\n\n" + msg
-        RESULTS.append({"ts": int(time.time()), "level": cur["level"], "title": cur["title"], "acc": acc})
+        RESULTS.append({"ts": int(time.time()), "level": cur["level"], "title": cur["title"], "acc": acc, "uid": m.from_user.id})
         save_results()
 
         b = InlineKeyboardBuilder()
