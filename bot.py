@@ -26,11 +26,13 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from faster_whisper import WhisperModel
 
 # =====================================================
-# 1) FAQAT SHU UCH QATORNI O'ZINGIZNIKI BILAN ALMASHTIRING
+# SOZLAMALAR: token va kalitlar kodga yozilmaydi.
+# Ular Render'ning "Environment" bo'limidan (yoki kompyuterda `set` buyrug'i bilan) olinadi:
+#   BOT_TOKEN, MY_ID, GEMINI_API_KEY (ixtiyoriy), MODEL_SIZE (ixtiyoriy)
 # =====================================================
 TOKEN = os.getenv("BOT_TOKEN") or "BU_YERGA_BOT_TOKEN"
 MY_ID = int(os.getenv("MY_ID") or 0)
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or ""
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or ""   # bo'sh bo'lsa, tayyor matnlar ishlatiladi
 # =====================================================
 
 # Whisper modeli (faqat inglizcha modellar tezroq va aniqroq):
@@ -46,7 +48,7 @@ GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
 logging.basicConfig(level=logging.INFO)
 
 if TOKEN == "BU_YERGA_BOT_TOKEN" or MY_ID == 0:
-    print("XATO: bot.py ning tepasida TOKEN va MY_ID ni o'zingizniki bilan almashtiring.")
+    print("XATO: BOT_TOKEN va MY_ID sozlanmagan. Render'da Environment bo'limiga kiriting.")
     sys.exit(1)
 
 BASE = Path(__file__).parent
@@ -197,8 +199,8 @@ for _f in sorted(BASE.glob("texts*.json")):
 print(f"Matnlar soni: {sum(len(v) for v in TEXTS.values())}")
 
 router = Router()
-# router.message.filter(F.from_user.id == MY_ID)      # o'chirildi: hamma uchun ochiq
-# router.callback_query.filter(F.from_user.id == MY_ID)
+router.message.filter(F.from_user.id == MY_ID)        # faqat siz
+router.callback_query.filter(F.from_user.id == MY_ID)
 
 CURRENT: dict[int, dict] = {}                # joriy matn: {"text", "title", "level"}
 PREFETCH: dict[str, asyncio.Task] = {}       # oldindan tayyorlab qo'yilgan AI matnlar
@@ -265,12 +267,11 @@ def save_results():
     RESULTS_FILE.write_text(json.dumps(RESULTS, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def streak_days(uid: int = None) -> int:
-    recs = [r for r in RESULTS if uid is None or r.get("uid") == uid]
-    days = {datetime.fromtimestamp(r["ts"]).date() for r in recs}
+def streak_days() -> int:
+    days = {datetime.fromtimestamp(r["ts"]).date() for r in RESULTS}
     d = date.today()
     if d not in days:
-        d -= timedelta(days=1)
+        d -= timedelta(days=1)  # bugun hali mashq qilmagan bo'lsa, kechagidan sanaymiz
     n = 0
     while d in days:
         n += 1
@@ -282,35 +283,34 @@ def short(title: str, n: int = 24) -> str:
     return title if len(title) <= n else title[: n - 1] + "…"
 
 
-def rating_text(uid: int = None) -> str:
-    user_results = [r for r in RESULTS if uid is None or r.get("uid") == uid]
-    if not user_results:
+def rating_text() -> str:
+    if not RESULTS:
         return "🏆 Reyting\n\nHali natijalar yo'q. Avval bitta matnni o'qib ko'ring: /start"
     medals = ["🥇", "🥈", "🥉"]
-    top = sorted(user_results, key=lambda r: (r["acc"], r["ts"]), reverse=True)[:10]
+    top = sorted(RESULTS, key=lambda r: (r["acc"], r["ts"]), reverse=True)[:10]
     lines = ["🏆 Eng yaxshi natijalar", ""]
     for i, r in enumerate(top):
         mark = medals[i] if i < 3 else f"{i + 1}."
         d = datetime.fromtimestamp(r["ts"]).strftime("%d.%m")
         lines.append(f"{mark} {r['acc']}% · {r['level'].capitalize()} · {short(r['title'])} · {d}")
 
-    accs = [r["acc"] for r in user_results]
+    accs = [r["acc"] for r in RESULTS]
     lines += [
         "",
         "📊 Statistika",
-        f"• Jami urinishlar: {len(user_results)}",
+        f"• Jami urinishlar: {len(RESULTS)}",
         f"• O'rtacha natija: {round(sum(accs) / len(accs))}%",
         f"• Eng yaxshi natija: {max(accs)}%",
-        f"• Ketma-ket kunlar: {streak_days(uid)} 🔥",
+        f"• Ketma-ket kunlar: {streak_days()} 🔥",
     ]
     by_level: dict[str, list] = {}
-    for r in user_results:
+    for r in RESULTS:
         by_level.setdefault(r["level"], []).append(r["acc"])
     for level, vals in by_level.items():
         lines.append(f"• {level.capitalize()}: o'rtacha {round(sum(vals) / len(vals))}% ({len(vals)} ta)")
 
     lines += ["", "🕒 Oxirgi natijalar"]
-    for r in reversed(user_results[-5:]):
+    for r in reversed(RESULTS[-5:]):
         d = datetime.fromtimestamp(r["ts"]).strftime("%d.%m %H:%M")
         lines.append(f"• {r['acc']}% · {short(r['title'])} · {d}")
     return "\n".join(lines)
@@ -412,7 +412,7 @@ async def cmd_help(m: Message):
 
 @router.message(Command("rating"))
 async def cmd_rating(m: Message):
-    await m.answer(rating_text(m.from_user.id), reply_markup=levels_keyboard())
+    await m.answer(rating_text(), reply_markup=levels_keyboard())
 
 
 @router.callback_query(F.data == "help")
@@ -424,7 +424,7 @@ async def cb_help(cb: CallbackQuery):
 @router.callback_query(F.data == "rating")
 async def cb_rating(cb: CallbackQuery):
     await cb.answer()
-    await cb.message.answer(rating_text(cb.from_user.id), reply_markup=levels_keyboard())
+    await cb.message.answer(rating_text(), reply_markup=levels_keyboard())
 
 
 @router.callback_query(F.data == "levels")
@@ -490,11 +490,11 @@ def words(text: str) -> list[str]:
 
 
 # ---------- SO'ZLAR TAHLILI: o'qilishi va tushuntirish (internetsiz ham ishlaydi) ----------
-try:  # tavsiya: py -3.12 -m pip install pronouncing  (lug'at kompyuterning o'zida, internet kerak emas)
+try:  # lug'at kompyuterning o'zida (requirements.txt orqali o'rnatiladi), internet kerak emas
     import pronouncing as _pronouncing
 except Exception:
     _pronouncing = None
-try:  # ixtiyoriy zaxira: py -3.12 -m pip install eng-to-ipa
+try:  # ixtiyoriy zaxira: eng-to-ipa
     import eng_to_ipa as _eng_to_ipa
 except Exception:
     _eng_to_ipa = None
@@ -793,7 +793,7 @@ def format_word_help(items: list, infos: dict, ai_error) -> str:
 
     notes = []
     if no_engine:
-        notes.append("To'liq o'qilishi uchun bir marta o'rnating: py -3.12 -m pip install pronouncing")
+        notes.append("O'qilish lug'ati o'rnatilmagan (requirements.txt dagi pronouncing).")
     if missing_meaning:
         if not AI_ON:
             notes.append("So'zlarning tarjimasi uchun GEMINI_API_KEY kerak.")
@@ -873,10 +873,10 @@ async def on_voice(m: Message):
         heard = await asyncio.to_thread(transcribe, buf)
         msg, acc, hard = analyze(cur["text"], heard, time.perf_counter() - t0)
 
-        prev_best = max((r["acc"] for r in RESULTS if r.get("uid") == m.from_user.id), default=None)
+        prev_best = max((r["acc"] for r in RESULTS), default=None)
         if prev_best is not None and acc > prev_best:
             msg = "🏅 Yangi rekord!\n\n" + msg
-        RESULTS.append({"ts": int(time.time()), "level": cur["level"], "title": cur["title"], "acc": acc, "uid": m.from_user.id})
+        RESULTS.append({"ts": int(time.time()), "level": cur["level"], "title": cur["title"], "acc": acc})
         save_results()
 
         b = InlineKeyboardBuilder()
@@ -897,6 +897,9 @@ async def on_voice(m: Message):
             await help_msg.edit_text(format_word_help(hard, infos, ai_error))
         except Exception:
             logging.exception("So'zlar tahlilida xato")
+
+
+# ---------- RENDER UCHUN VEB-PORT ----------
 from aiohttp import web
 
 
@@ -912,9 +915,10 @@ async def start_web():
     await web.TCPSite(runner, "0.0.0.0", int(port)).start()
     print(f"Veb-port ochildi: {port}")
 
+
 async def main():
     global SESSION
-    SESSION = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=45))  
+    SESSION = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=45))
     await start_web()
     bot = Bot(TOKEN)
     dp = Dispatcher()
@@ -932,7 +936,7 @@ async def main():
         print(f"Ogohlantirish: sizga xabar yuborib bo'lmadi ({e}). "
               "Botingizga Telegram'da bir marta /start yozing va MY_ID to'g'riligini tekshiring.")
     if _pronouncing is None and _eng_to_ipa is None:
-        print("Eslatma: o'qilish lug'ati yo'q. Bir marta o'rnating: py -3.12 -m pip install pronouncing")
+        print("Eslatma: o'qilish lug'ati yo'q (pronouncing o'rnatilmagan).")
     else:
         print("O'qilish lug'ati: tayyor.")
     print("Bot ishlayapti. To'xtatish: Ctrl + C")
