@@ -47,8 +47,8 @@ GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
 
 logging.basicConfig(level=logging.INFO)
 
-if TOKEN == "BU_YERGA_BOT_TOKEN" or MY_ID == 0:
-    print("XATO: BOT_TOKEN va MY_ID sozlanmagan. Render'da Environment bo'limiga kiriting.")
+if TOKEN == "BU_YERGA_BOT_TOKEN":
+    print("XATO: BOT_TOKEN sozlanmagan. Render'da Environment bo'limiga kiriting.")
     sys.exit(1)
 
 BASE = Path(__file__).parent
@@ -198,9 +198,7 @@ for _f in sorted(BASE.glob("texts*.json")):
         print(f"Ogohlantirish: {_f.name} o'qilmadi ({_e}). Bu fayl o'tkazib yuborildi.")
 print(f"Matnlar soni: {sum(len(v) for v in TEXTS.values())}")
 
-router = Router()
-router.message.filter(F.from_user.id == MY_ID)        # faqat siz
-router.callback_query.filter(F.from_user.id == MY_ID)
+router = Router()  # bot hamma foydalanuvchi uchun ochiq
 
 CURRENT: dict[int, dict] = {}                # joriy matn: {"text", "title", "level"}
 PREFETCH: dict[str, asyncio.Task] = {}       # oldindan tayyorlab qo'yilgan AI matnlar
@@ -251,24 +249,35 @@ HELP_TEXT = (
 )
 
 
-# ---------- NATIJALAR VA REYTING ----------
+# ---------- NATIJALAR VA REYTING (har bir foydalanuvchi uchun) ----------
 def load_results() -> list:
     try:
-        return json.loads(RESULTS_FILE.read_text(encoding="utf-8"))
+        data = json.loads(RESULTS_FILE.read_text(encoding="utf-8"))
     except Exception:
         return []
+    for r in data:  # eski natijalar (faqat egasiniki) uchun
+        r.setdefault("uid", MY_ID)
+        r.setdefault("name", "Egasi")
+    return data
 
 
 RESULTS: list = load_results()
 
 
 def save_results():
-    del RESULTS[:-1000]  # faqat oxirgi 1000 ta natija saqlanadi
-    RESULTS_FILE.write_text(json.dumps(RESULTS, ensure_ascii=False, indent=1), encoding="utf-8")
+    del RESULTS[:-5000]  # faqat oxirgi 5000 ta natija saqlanadi
+    try:
+        RESULTS_FILE.write_text(json.dumps(RESULTS, ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception:
+        logging.exception("Natijalarni saqlab bo'lmadi")
 
 
-def streak_days() -> int:
-    days = {datetime.fromtimestamp(r["ts"]).date() for r in RESULTS}
+def user_results(uid: int) -> list:
+    return [r for r in RESULTS if r["uid"] == uid]
+
+
+def streak_days(uid: int) -> int:
+    days = {datetime.fromtimestamp(r["ts"]).date() for r in user_results(uid)}
     d = date.today()
     if d not in days:
         d -= timedelta(days=1)  # bugun hali mashq qilmagan bo'lsa, kechagidan sanaymiz
@@ -283,34 +292,51 @@ def short(title: str, n: int = 24) -> str:
     return title if len(title) <= n else title[: n - 1] + "…"
 
 
-def rating_text() -> str:
-    if not RESULTS:
-        return "🏆 Reyting\n\nHali natijalar yo'q. Avval bitta matnni o'qib ko'ring: /start"
-    medals = ["🥇", "🥈", "🥉"]
-    top = sorted(RESULTS, key=lambda r: (r["acc"], r["ts"]), reverse=True)[:10]
-    lines = ["🏆 Eng yaxshi natijalar", ""]
-    for i, r in enumerate(top):
-        mark = medals[i] if i < 3 else f"{i + 1}."
-        d = datetime.fromtimestamp(r["ts"]).strftime("%d.%m")
-        lines.append(f"{mark} {r['acc']}% · {r['level'].capitalize()} · {short(r['title'])} · {d}")
+def leaderboard() -> list:
+    """Foydalanuvchilar reytingi: oxirgi 10 urinish o'rtachasi (kamida 3 ta urinish bo'lsa)."""
+    by_user: dict = {}
+    for r in RESULTS:
+        by_user.setdefault(r["uid"], []).append(r)
+    rows = []
+    for uid, rs in by_user.items():
+        if len(rs) < 3:
+            continue
+        rs = sorted(rs, key=lambda x: x["ts"])
+        last = [x["acc"] for x in rs[-10:]]
+        rows.append((sum(last) / len(last), len(rs), uid, rs[-1].get("name") or "Noma'lum"))
+    rows.sort(key=lambda x: (-x[0], -x[1]))
+    return rows
 
-    accs = [r["acc"] for r in RESULTS]
+
+def rating_text(uid: int) -> str:
+    medals = ["🥇", "🥈", "🥉"]
+    lines = ["🏆 Umumiy reyting (oxirgi 10 urinish o'rtachasi)", ""]
+    board = leaderboard()
+    if board:
+        for i, (avg, n, u, name) in enumerate(board[:10]):
+            mark = medals[i] if i < 3 else f"{i + 1}."
+            you = "  ← siz" if u == uid else ""
+            lines.append(f"{mark} {short(name, 18)} · {round(avg)}% · {n} ta{you}")
+        pos = next((i + 1 for i, row in enumerate(board) if row[2] == uid), None)
+        if pos and pos > 10:
+            lines.append(f"Sizning o'rningiz: {pos}")
+    else:
+        lines.append("Hali reytingga hech kim kirmagan (kamida 3 ta urinish kerak).")
+
+    mine = user_results(uid)
+    lines += ["", "👤 Sizning natijalaringiz"]
+    if not mine:
+        lines.append("Hali natija yo'q. Avval bitta matnni o'qib ko'ring: /start")
+        return "\n".join(lines)
+    accs = [r["acc"] for r in mine]
     lines += [
-        "",
-        "📊 Statistika",
-        f"• Jami urinishlar: {len(RESULTS)}",
+        f"• Jami urinishlar: {len(mine)}",
         f"• O'rtacha natija: {round(sum(accs) / len(accs))}%",
         f"• Eng yaxshi natija: {max(accs)}%",
-        f"• Ketma-ket kunlar: {streak_days()} 🔥",
+        f"• Ketma-ket kunlar: {streak_days(uid)} 🔥",
     ]
-    by_level: dict[str, list] = {}
-    for r in RESULTS:
-        by_level.setdefault(r["level"], []).append(r["acc"])
-    for level, vals in by_level.items():
-        lines.append(f"• {level.capitalize()}: o'rtacha {round(sum(vals) / len(vals))}% ({len(vals)} ta)")
-
     lines += ["", "🕒 Oxirgi natijalar"]
-    for r in reversed(RESULTS[-5:]):
+    for r in reversed(mine[-5:]):
         d = datetime.fromtimestamp(r["ts"]).strftime("%d.%m %H:%M")
         lines.append(f"• {r['acc']}% · {short(r['title'])} · {d}")
     return "\n".join(lines)
@@ -412,7 +438,7 @@ async def cmd_help(m: Message):
 
 @router.message(Command("rating"))
 async def cmd_rating(m: Message):
-    await m.answer(rating_text(), reply_markup=levels_keyboard())
+    await m.answer(rating_text(m.from_user.id), reply_markup=levels_keyboard())
 
 
 @router.callback_query(F.data == "help")
@@ -424,7 +450,7 @@ async def cb_help(cb: CallbackQuery):
 @router.callback_query(F.data == "rating")
 async def cb_rating(cb: CallbackQuery):
     await cb.answer()
-    await cb.message.answer(rating_text(), reply_markup=levels_keyboard())
+    await cb.message.answer(rating_text(cb.from_user.id), reply_markup=levels_keyboard())
 
 
 @router.callback_query(F.data == "levels")
@@ -849,12 +875,33 @@ def analyze(expected_text: str, heard_text: str, seconds: float):
     return "\n".join(msg), acc, picked[:MAX_HELP_WORDS]
 
 
+BUSY: set = set()                   # hozir tahlil qilinayotgan foydalanuvchilar
+TRANSCRIBE_LOCK = asyncio.Lock()    # Whisper bir vaqtda bitta ovozni ishlaydi (qolganlari navbatda)
+MAX_VOICE_SECONDS = 120             # juda uzun ovozlar xotirani to'ldirmasligi uchun
+
+
 @router.message(F.voice)
 async def on_voice(m: Message):
-    cur = CURRENT.get(m.from_user.id)
+    uid = m.from_user.id
+    cur = CURRENT.get(uid)
     if not cur:
         await m.answer("Avval matn tanlang: /start")
         return
+    if m.voice.duration and m.voice.duration > MAX_VOICE_SECONDS:
+        await m.answer(f"Ovoz juda uzun ({m.voice.duration} soniya). {MAX_VOICE_SECONDS} soniyadan qisqa yuboring.")
+        return
+    if uid in BUSY:
+        await m.answer("Oldingi ovozingiz hali tahlil qilinyapti, biroz kuting.")
+        return
+    BUSY.add(uid)
+    try:
+        await process_voice(m, cur)
+    finally:
+        BUSY.discard(uid)
+
+
+async def process_voice(m: Message, cur: dict):
+    uid = m.from_user.id
     wait = await m.answer("⏳ Tahlil qilyapman...")
     t0 = time.perf_counter()
     try:
@@ -867,16 +914,22 @@ async def on_voice(m: Message):
         if whisper is None:
             await wait.edit_text(
                 "Whisper modeli yuklanmadi (internet bilan muammo bo'lishi mumkin). "
-                f"Botni qayta ishga tushiring.\nSabab: {whisper_error}"
+                f"Birozdan keyin qayta urinib ko'ring.\nSabab: {whisper_error}"
             )
             return
-        heard = await asyncio.to_thread(transcribe, buf)
+        if TRANSCRIBE_LOCK.locked():
+            await wait.edit_text("⏳ Boshqa ovozlar tahlil qilinyapti, navbatdasiz...")
+        async with TRANSCRIBE_LOCK:
+            heard = await asyncio.to_thread(transcribe, buf)
         msg, acc, hard = analyze(cur["text"], heard, time.perf_counter() - t0)
 
-        prev_best = max((r["acc"] for r in RESULTS), default=None)
-        if prev_best is not None and acc > prev_best:
+        prev = [r["acc"] for r in user_results(uid)]
+        if prev and acc > max(prev):
             msg = "🏅 Yangi rekord!\n\n" + msg
-        RESULTS.append({"ts": int(time.time()), "level": cur["level"], "title": cur["title"], "acc": acc})
+        RESULTS.append({
+            "ts": int(time.time()), "uid": uid, "name": m.from_user.first_name or "Noma'lum",
+            "level": cur["level"], "title": cur["title"], "acc": acc,
+        })
         save_results()
 
         b = InlineKeyboardBuilder()
@@ -931,7 +984,8 @@ async def main():
             BotCommand(command="help", description="Bot haqida ma'lumot"),
         ])
         mode = "AI matnlar (Gemini) yoqilgan 🤖" if AI_ON else "tayyor matnlar 📚"
-        await bot.send_message(MY_ID, f"✅ Bot ishga tushdi ({mode}). /start yozing.")
+        if MY_ID:
+            await bot.send_message(MY_ID, f"✅ Bot ishga tushdi ({mode}). /start yozing.")
     except Exception as e:
         print(f"Ogohlantirish: sizga xabar yuborib bo'lmadi ({e}). "
               "Botingizga Telegram'da bir marta /start yozing va MY_ID to'g'riligini tekshiring.")
