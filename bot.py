@@ -40,7 +40,7 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or ""   # bo'sh bo'lsa, tayyor matn
 #   "base.en"  - tez va yaxshi (tavsiya)
 #   "small.en" - eng aniq, lekin sekinroq
 MODEL_SIZE = os.getenv("MODEL_SIZE") or "base.en"
-CPU_THREADS = os.cpu_count() or 4
+CPU_THREADS = int(os.getenv("CPU_THREADS") or min(os.cpu_count() or 2, 4))
 
 # Gemini model nomlari tez-tez o'zgaradi. Birinchisi ishlamasa keyingisi sinab ko'riladi.
 GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]

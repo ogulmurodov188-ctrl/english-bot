@@ -12,4 +12,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
+ENV MODEL_SIZE=tiny.en
+ENV CPU_THREADS=1
+
 CMD ["python", "bot.py"]
